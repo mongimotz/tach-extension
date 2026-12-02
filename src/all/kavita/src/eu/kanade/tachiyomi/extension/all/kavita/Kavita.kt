@@ -103,7 +103,7 @@ class Kavita(
     private val helper = KavitaHelper()
 
     // Initialize the intl object
-    val intl =
+    val intl by lazy {
         Intl(
             language = Locale.getDefault().toString(),
             baseLanguage = "en",
@@ -116,11 +116,13 @@ class Kavita(
                 }
             },
         )
-    override val client: OkHttpClient =
+    }
+    override val client: OkHttpClient by lazy {
         network.client.newBuilder()
             .dns(Dns.SYSTEM)
             .addNetworkInterceptor { chain -> interceptCustomHeaders(chain) }
             .build()
+    }
 
     /**
      * Unique source ID, generated from suffix and version.
@@ -135,7 +137,9 @@ class Kavita(
     private val preferences: SharedPreferences by lazy {
         Injekt.get<Application>().getSharedPreferences("source_$id", 0x0000)
     }
-    override val name = "${KavitaInt.KAVITA_NAME} (${preferences.getString(KavitaConstants.customSourceNamePref, suffix)})"
+    override val name by lazy {
+        "${KavitaInt.KAVITA_NAME} (${preferences.getString(KavitaConstants.customSourceNamePref, suffix)})"
+    }
     override val lang = "all"
     override val supportsLatest = true
 
@@ -148,7 +152,9 @@ class Kavita(
 
     @Volatile
     private var jwtToken = ""
-    private val LOG_TAG = """Kavita_${"[$suffix]_" + preferences.getString(KavitaConstants.customSourceNamePref, "[$suffix]")!!.replace(' ', '_')}"""
+    private val LOG_TAG by lazy {
+        """Kavita_${"[$suffix]_" + preferences.getString(KavitaConstants.customSourceNamePref, "[$suffix]")!!.replace(' ', '_')}"""
+    }
 
     @Volatile
     private var isLogged = false
@@ -402,6 +408,7 @@ class Kavita(
     }
 
     override fun popularMangaRequest(page: Int): Request {
+        ensureMetadataLoaded()
         val filter =
             FilterV2Dto(
                 sortOptions = SortOptions(SortFieldEnum.UserRating.type, false),
@@ -426,6 +433,7 @@ class Kavita(
     }
 
     override fun latestUpdatesRequest(page: Int): Request {
+        ensureMetadataLoaded()
         val filter =
             FilterV2Dto(
                 sortOptions = SortOptions(SortFieldEnum.LastChapterAdded.type, false),
@@ -450,21 +458,7 @@ class Kavita(
         query: String,
         filters: FilterList,
     ): Request {
-        // Empty genre/tag lists are valid; only reload when this generation never completed.
-        if (metadataLoadedGeneration.get() != loginGeneration.get()) {
-            if (apiUrl.isNotBlank() && metadataReloading.compareAndSet(false, true)) {
-                Log.d(LOG_TAG, "Metadata not loaded for current generation; scheduling reload")
-                scope.launch {
-                    try {
-                        loadSourceMetadata()
-                    } catch (e: Exception) {
-                        Log.e(LOG_TAG, "Metadata reload from search failed", e)
-                    } finally {
-                        metadataReloading.set(false)
-                    }
-                }
-            }
-        }
+        ensureMetadataLoaded()
 
         val specialListFilter = filters.find { it is SpecialListFilter } as? SpecialListFilter
         val wantToReadSelected = specialListFilter?.state == 1
@@ -2273,8 +2267,9 @@ class Kavita(
             SmartFiltersFilter(smartFilters),
         )
 
-    override fun getFilterList(): FilterList =
-        getFilterList(
+    override fun getFilterList(): FilterList {
+        ensureMetadataLoaded()
+        return getFilterList(
             genres = genresListMeta.map { it.title },
             tags = tagsListMeta.map { it.title },
             ageRatings = ageRatingsListMeta.map { it.title },
@@ -2285,6 +2280,7 @@ class Kavita(
             pubStatus = pubStatusListMeta.map { it.title },
             smartFilters = smartFilters.map { it.name }.toTypedArray(),
         )
+    }
 
     class LoginErrorException(
         message: String? = null,
@@ -3110,11 +3106,11 @@ class Kavita(
         }
     }
 
-    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val scope by lazy { CoroutineScope(Dispatchers.IO + SupervisorJob()) }
 
     /**
      * Login and load filter/metadata lists for the current server.
-     * Called from [init] and again after an OPDS URL change so the filter UI is not left empty.
+     * Called from [ensureMetadataLoaded] and again after an OPDS URL change so the filter UI is not left empty.
      * Assignments are gated on [loginGeneration] so a stale load from a previous server cannot
      * repopulate lists after [applyOpdsUrlChange].
      */
@@ -3232,17 +3228,24 @@ class Kavita(
         }
     }
 
-    init {
-        if (apiUrl.isNotBlank()) {
-            scope.launch {
-                try {
-                    loadSourceMetadata()
-                } catch (e: Exception) {
-                    Log.e(LOG_TAG, "Critical initialization error", e)
-                }
+    /**
+     * Schedule a background metadata load if this login generation never completed one.
+     * Replaces the former startup load in `init`: the constructor must stay trivial so the
+     * class passes bytecode verification after Tachimanga's dex-to-jar conversion.
+     */
+    private fun ensureMetadataLoaded() {
+        // Empty genre/tag lists are valid; only reload when this generation never completed.
+        if (metadataLoadedGeneration.get() == loginGeneration.get()) return
+        if (apiUrl.isBlank() || !metadataReloading.compareAndSet(false, true)) return
+        Log.d(LOG_TAG, "Metadata not loaded for current generation; scheduling load")
+        scope.launch {
+            try {
+                loadSourceMetadata()
+            } catch (e: Exception) {
+                Log.e(LOG_TAG, "Metadata load failed", e)
+            } finally {
+                metadataReloading.set(false)
             }
-        } else {
-            Log.w(LOG_TAG, "API URL is blank, skipping initialization")
         }
     }
 

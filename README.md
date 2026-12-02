@@ -12,6 +12,12 @@
 
 # Kavita Extension
 
+> **Fork notice:** This is a fork of [Kareadita/tach-extension](https://github.com/Kareadita/tach-extension) with a
+> Tachimanga (iOS) compatibility fix: `minSdk` is lowered to 21 and the `Kavita` constructor no longer does startup work.
+> All credit goes to the original authors. Use the upstream repo on Android.
+>
+> Repo URL of this fork: `https://raw.githubusercontent.com/mongimotz/tach-extension/repo/index.min.json`
+
 This repository contains the Kavita extension, compatible with [Komikku](https://github.com/komikku-app/komikku), [Mihon](https://github.com/mihonapp/mihon), Tachiyomi, and other forks.
 
 ## Recommended & Tested
